@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Intern Desk</title>
+<meta name="claude:search" content="An internship assistant prototype. Interns ask program questions and get answers citing program documents, work through a submission checklist, and send unresolved questions to a coordinator. Coordinators reply and edit the documents.">
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#edf2f0;--card:#fff;--ink:#14302e;--mute:#536b68;--line:#c5d3cf;--teal:#0f6b62;--on:#fff;--mark:#ffe58a;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#0f1c1b;--card:#172927;--ink:#e6f0ed;--mute:#9db5b1;--line:#2e4744;--teal:#6fcfc0;--on:#08211e;--mark:#5c4d0c}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#0f1c1b;--card:#172927;--ink:#e6f0ed;--mute:#9db5b1;--line:#2e4744;--teal:#6fcfc0;--on:#08211e;--mark:#5c4d0c}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Atkinson Hyperlegible",system-ui,sans-serif}
+main{max-width:720px;margin:auto;padding:20px 16px 40px}
+h1{margin:0;font-size:1.7rem}h2{font-size:1.1rem;margin:0 0 4px}
+p{margin:6px 0}small{color:var(--mute)}
+nav{display:flex;gap:4px;flex-wrap:wrap;border-bottom:2px solid var(--line);margin:14px 0}
+button{font:inherit;cursor:pointer;border:1px solid var(--teal);border-radius:6px;background:var(--teal);color:var(--on);padding:7px 14px}
+button.q{background:none;color:var(--teal)}button:disabled{opacity:.5}
+nav button{background:none;color:var(--mute);border:0;border-radius:0;border-bottom:3px solid transparent;margin-bottom:-2px}
+nav button[aria-selected=true]{color:var(--ink);border-bottom-color:var(--teal);font-weight:700}
+input[type=text],textarea{width:100%;font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:8px}
+.box{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px;margin:10px 0}
+.me{margin-left:15%;background:none}
+.src{display:block;border-left:4px solid var(--mark);padding-left:10px;margin-top:8px;font-size:.9rem}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}.row input[type=text]{flex:1;min-width:180px}
+label.ck{display:flex;gap:10px;padding:6px 0}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<h1>Intern Desk</h1>
+<small id="note">Sample program data. Replace it under Resources.</small>
+<nav id="nav"></nav>
+
+<section id="ask">
+  <div id="chat"><div class="box">Ask about deadlines, leave, your task or how to submit. Answers come from the program documents.</div></div>
+  <div class="row" id="starters"></div>
+  <div class="row"><input type="text" id="q" aria-label="Your question" placeholder="Type your question"><button id="go">Ask</button></div>
+</section>
+
+<section id="tasks" hidden>
+  <div class="box">
+    <h2>Task 1: Weekly progress report</h2>
+    <p>Due Friday, 8 January 2027, 5:00 pm (sample)</p>
+    <div id="checks"></div>
+    <p id="done" aria-live="polite"></p>
+    <div class="row"><button id="explain">Explain this task</button></div>
+  </div>
+</section>
+
+<section id="esc" hidden><div id="list"></div></section>
+
+<section id="res" hidden>
+  <div id="docs"></div>
+  <div class="row"><button class="q" id="add">Add document</button><button id="save">Save documents</button></div>
+  <p id="saved" aria-live="polite"></p>
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text)e.textContent=text;if(cls)e.className=cls;return e};
+let docs=[
+ {title:"Internship handbook",date:"2026-12-01",text:"Working hours are 9:30 am to 5:30 pm, Monday to Friday. Request leave from your mentor at least 2 working days in advance. A completion certificate needs 85% attendance and all tasks submitted."},
+ {title:"Submission guidelines",date:"2026-12-10",text:"Submit work as a single PDF named Name_TaskNumber.pdf through the internship portal. Late submissions need the coordinator's approval."},
+ {title:"Task 1 brief",date:"2026-12-15",text:"Write a one to two page weekly progress report covering work done, blockers and next week's plan. Due 8 January 2027, 5:00 pm. Ask your mentor to review it before submitting."}];
+let db=null,sample=null,uid=null,admin=false,mine=[],all=[];
+
+function tab(id){
+  for(const s of document.querySelectorAll("section"))s.hidden=s.id!==id;
+  for(const b of $("nav").children)b.setAttribute("aria-selected",b.dataset.t===id);
+}
+function nav(){
+  $("nav").textContent="";
+  for(const [t,n] of [["ask","Ask"],["tasks","Tasks"],["esc",admin?"Escalations":"My escalations"],...(admin?[["res","Resources"]]:[])]){
+    const b=el("button",n);b.dataset.t=t;b.onclick=()=>tab(t);$("nav").append(b);
+  }
+  tab(document.querySelector("section:not([hidden])").id);
+}
+
+const history=[];
+async function ask(text){
+  text=(text||$("q").value).trim();
+  if(!text||$("go").disabled)return;
+  tab("ask");$("q").value="";$("go").disabled=true;
+  $("chat").append(el("div",text,"box me"));
+  const out=el("div","Checking the documents…","box");$("chat").append(out);
+  try{
+    if(!sample)throw 0;
+    const r=await sample.json(`You are an internship program assistant. Answer ONLY from DOCUMENTS, in plain language, with next steps if useful. Never invent deadlines, policies or requirements. Set escalate true if the documents do not answer it, are unclear, or the matter is an exception request, complaint or personal/sensitive issue. Today is ${new Date().toDateString()}.
+Return only JSON: {"answer":string,"sources":[document numbers used],"escalate":boolean}
+DOCUMENTS:
+${docs.map((d,i)=>`[${i+1}] ${d.title} (${d.date}): ${d.text}`).join("\n")}
+RECENT QUESTIONS: ${history.slice(-4).join(" | ")}
+QUESTION: ${text}`,{cache:false});
+    history.push(text);
+    out.textContent=r.answer;
+    for(const n of r.sources||[]){const d=docs[n-1];if(d){const s=el("details",null,"src");s.append(el("summary",`${d.title}, ${d.date}`),el("p",d.text));out.append(s)}}
+    if(r.escalate)offer(out,text);
+  }catch(e){
+    out.textContent="The assistant can't answer here right now. You can try again or send the question to your coordinator.";
+    offer(out,text);
+  }
+  $("go").disabled=false;
+}
+function offer(box,question){
+  const b=el("button","Review and escalate","q");
+  const wrap=el("div",null,"row");wrap.append(b);box.append(wrap);
+  b.onclick=()=>{
+    const t=el("textarea");t.rows=4;t.value="Question: "+question+"\nContext: ";t.setAttribute("aria-label","Message to coordinator");
+    const send=el("button","Send to coordinator"),msg=el("small");
+    wrap.replaceChildren(t,send,msg);
+    send.onclick=async()=>{
+      send.disabled=true;
+      try{
+        await change(uid,items=>items.push({id:Date.now(),text:t.value,reply:""}));
+        wrap.replaceChildren(el("small",db?"Sent. Track it under escalations.":"Saved for this visit only. No coordinator will receive it."));
+      }catch(e){send.disabled=false;msg.textContent="Not sent. Check your access and try again."}
+    };
+  };
+}
+async function change(who,fn){
+  if(!db){fn(mine);return list()}
+  const ref=db.doc("escalations/"+who),snap=await ref.get();
+  const items=snap.exists?JSON.parse(JSON.stringify(snap.data().items||[])):[];
+  fn(items);await ref.set({items});
+}
+function list(){
+  const box=$("list");box.textContent="";
+  const rows=admin&&db?all:mine.map(i=>({...i,who:uid}));
+  if(!rows.length)box.append(el("div","No escalations yet.","box"));
+  for(const i of [...rows].sort((a,b)=>b.id-a.id)){
+    const c=el("div",null,"box");c.style.whiteSpace="pre-wrap";
+    c.append(el("h2",i.reply?"Answered":"Waiting for a reply"),el("small",new Date(i.id).toLocaleString()),el("p",i.text));
+    if(i.reply)c.append(el("p","Coordinator: "+i.reply,"src"));
+    else if(admin){
+      const r=el("input");r.type="text";r.setAttribute("aria-label","Reply");r.placeholder="Write a reply";
+      const b=el("button","Send reply");const w=el("div",null,"row");w.append(r,b);c.append(w);
+      b.onclick=async()=>{if(!r.value.trim())return;b.disabled=true;
+        try{await change(i.who,items=>{const x=items.find(y=>y.id===i.id);if(x)x.reply=r.value.trim()})}catch(e){b.disabled=false;b.textContent="Failed, retry"}};
+    }
+    box.append(c);
+  }
+}
+
+function editor(){
+  $("docs").textContent="";
+  for(const d of docs){
+    const c=el("div",null,"box");
+    for(const k of ["title","date","text"]){
+      const f=el(k==="text"?"textarea":"input");if(k==="text")f.rows=4;else f.type="text";
+      f.value=d[k];f.setAttribute("aria-label",k);f.placeholder=k;f.oninput=()=>d[k]=f.value;c.append(f);
+    }
+    const x=el("button","Remove","q");x.onclick=()=>{docs.splice(docs.indexOf(d),1);editor()};c.append(x);$("docs").append(c);
+  }
+}
+$("add").onclick=()=>{docs.push({title:"",date:new Date().toISOString().slice(0,10),text:""});editor()};
+$("save").onclick=async()=>{
+  try{if(!db)throw 0;await db.doc("resources/main").set({docs});$("saved").textContent="Documents saved."}
+  catch(e){$("saved").textContent="Not saved. Changes last for this visit only."}
+};
+
+let ticks={};try{ticks=JSON.parse(localStorage.getItem("ticks"))||{}}catch(e){}
+const steps=["Report covers work done, blockers and next week's plan","Length is one to two pages","Mentor has reviewed it","Saved as PDF named Name_TaskNumber.pdf","Uploaded to the internship portal"];
+function count(){$("done").textContent=`${steps.filter((_,i)=>ticks[i]).length} of ${steps.length} done`}
+steps.forEach((s,i)=>{
+  const l=el("label",null,"ck"),c=el("input");c.type="checkbox";c.checked=!!ticks[i];
+  c.onchange=()=>{ticks[i]=c.checked;try{localStorage.setItem("ticks",JSON.stringify(ticks))}catch(e){}count()};
+  l.append(c,el("span",s));$("checks").append(l);
+});
+for(const s of ["How do I submit Task 1?","How do I request leave?","Can I get a deadline extension?"]){const b=el("button",s,"q");b.onclick=()=>ask(s);$("starters").append(b)}
+$("go").onclick=()=>ask();
+$("q").onkeydown=e=>{if(e.key==="Enter")ask()};
+$("explain").onclick=()=>ask("Explain Task 1 in simple words and tell me my next steps.");
+count();nav();editor();list();
+
+(async()=>{
+  if(!window.claude)return;
+  sample=await claude.use("sample");
+  const user=await claude.use("user"),store=await claude.use("db");
+  uid=user&&await user.id();
+  if(!store||!uid)return;
+  db=store;admin=await user.canEdit();nav();list();
+  db.doc("resources/main").onSnapshot(s=>{if(s.exists){docs=JSON.parse(JSON.stringify(s.data().docs));editor();$("note").textContent="Answers use the saved program documents."}},()=>{});
+  db.doc("escalations/"+uid).onSnapshot(s=>{mine=s.exists?s.data().items:[];list()},()=>{});
+  if(admin)db.collection("escalations").onSnapshot(q=>{all=q.docs.flatMap(d=>(d.data().items||[]).map(i=>({...i,who:d.id})));list()},()=>{});
+})();
+</script>
+</body>
+</html>
